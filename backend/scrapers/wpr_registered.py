@@ -21,15 +21,34 @@ STATE_ABBRS = {
 }
 
 
+_START_RE = re.compile(
+    r'\{"state":(?:\[0,\s*)?"[A-Za-z .]+"(?:\])?,\s*"code"'
+)
+
+
+def _normalize_obj(obj: dict[str, Any]) -> dict[str, Any]:
+    # Next.js RSC payloads wrap scalar values in [tag, value] arrays.
+    out: dict[str, Any] = {}
+    for k, v in obj.items():
+        if isinstance(v, list) and len(v) == 2:
+            v = v[1]
+        out[k] = v
+    return out
+
+
 def _extract_state_objects(html: str) -> list[dict[str, Any]]:
-    starts = list(re.finditer(r'\{"state":"[A-Za-z .]+","code":"[A-Z]{2}"', html))
+    # WPR embeds its table either as plain JSON or as an entity-escaped
+    # Next.js RSC payload where values are [0, value] arrays. Unescape
+    # and match both shapes.
+    text = html.replace("&quot;", '"').replace("&#x27;", "'")
+    starts = list(_START_RE.finditer(text))
     out: list[dict[str, Any]] = []
     for m in starts:
         i = m.start()
         depth = 0
         j = i
-        while j < len(html):
-            ch = html[j]
+        while j < len(text):
+            ch = text[j]
             if ch == "{":
                 depth += 1
             elif ch == "}":
@@ -39,7 +58,7 @@ def _extract_state_objects(html: str) -> list[dict[str, Any]]:
                     break
             j += 1
         try:
-            obj = json.loads(html[i:j])
+            obj = _normalize_obj(json.loads(text[i:j]))
         except json.JSONDecodeError:
             continue
         if obj.get("code") in STATE_ABBRS:
